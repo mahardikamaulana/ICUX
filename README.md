@@ -25,6 +25,7 @@ Updates come through the same link.
 - **Optional columns:** every table in the game gets a Columns menu above it that shows or hides columns, the way Odoo's optional columns work. The market board's Held and Net columns and IC Autopilot's Auto ship table are in the same menu. Choices are saved per table across reloads.
 - **Compact top bar:** on desktop windows about 1360px and wider the top bar stays on one row, so the balance no longer drops to a second line. Nothing is hidden; narrower windows wrap the chips as before.
 - **Profit per group:** a $/h figure on each production group card, after inputs, power and water, at base value. A group that loses money is flagged in red. A toggle in the Production groups header hides or shows the figure.
+- **Perk overview:** a collapsible block on the Headquarters panel that lists every HQ effect (acre cap, production speed, truck fuel and so on) by branch. For each effect it shows what your HQ tiles give, what your achievement buffs give, the total, and the next step: the next node's gain and point cost, the tile it still needs, or max. Its header shows your level, free points, the next level's cost and the respec cost. Modules, Fuel upgrades and the game's caps are not counted.
 
 Filters are saved across reloads.
 
@@ -36,7 +37,7 @@ It runs alongside other IdleCorp userscripts; its classes, storage key and globa
 
 ## Development
 
-`bun test.js` runs the self-checks for the money and freight math.
+`bun test.js` runs the self-checks for the money, freight and HQ perk math.
 
 ## License
 

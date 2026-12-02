@@ -128,4 +128,29 @@ assert.equal(gp({ building: { draws: { power: 4 } }, recipe: { ...rc, draws: { p
 assert.equal(gp({ building: { draws: { power: 4 } }, recipe: { ...rc, draws: { power: 2 } }, report: { draws_pct: 50 } }).power.cost, 18000);
 assert.equal(m.groupProfit({ count: 0, recipe: rc, building: {}, value: val({}) }), null);
 
+// HQ perk overview, against the hq, hq_xp and achievements of the catalog of 2026-12-02 (24 tiles, 99-level XP curve, 29 achievements)
+const cat = JSON.parse(readFileSync(new URL('./fixtures/hq-catalog-2026-12-02.json', import.meta.url), 'utf8'));
+const hqo = (hq, unlocked) => m.hqOverview({ tiles: cat.hq, xp: cat.hq_xp, hq, achievements: cat.achievements, unlocked });
+const row = (o, e) => o.rows.find((r) => r.effect === e);
+const fresh = hqo(undefined, undefined);
+assert.equal(fresh.rows.length, 17);
+assert.deepEqual([fresh.level, fresh.free, fresh.respec], [1, 0, 0]);
+assert.equal(fresh.nextLevel, 83 * 10000); // xp[1] - xp[0] = 83 units at $100
+assert.deepEqual(row(fresh, 'LandRights').next, { kind: 'pick', amount: 1, cost: 1, tile: 'Land Rights I' });
+assert.deepEqual(row(fresh, 'ProductionSpeed').next, { kind: 'locked', needs: 'Site Office II' });
+// Land Rights I full + 3 of II, Site Office I + II full, 1 Assembly Lines node (4 pts): 13 + 10 + 4 = 27 spent of 30
+const mid = hqo({ bought: 30, nodes: { 1: 10, 2: 3, 6: 5, 7: '5', 8: 1 } }, [2, { id: 3 }, 28]);
+assert.deepEqual([mid.level, mid.spent, mid.free], [31, 27, 3]);
+assert.deepEqual(row(mid, 'LandRights'), { effect: 'LandRights', branch: 'Estate', hq: 13, ach: 0, total: 13, next: { kind: 'pick', amount: 1, cost: 1, tile: 'Land Rights II' } });
+// Production Line (+1) and Industrial Park (QueueSlots +1 -> Site Office row) and Full Retail (+5%)
+assert.deepEqual([row(mid, 'ProductionSpeed').hq, row(mid, 'ProductionSpeed').ach], [1, 1]);
+assert.deepEqual([row(mid, 'SiteOffice').total, row(mid, 'SiteOffice').next.kind], [11, 'max']);
+assert.equal(row(mid, 'RetailAppetite').total, 5);
+assert.equal(mid.respec, Math.floor(cat.hq_xp[30] * 10000 * 0.1));
+// achievements as an object map; nodes over the tile size are clamped; level capped at 99
+const top = hqo({ bought: 500, nodes: { 14: 99 } }, { 27: true, 6: false });
+assert.deepEqual([top.level, top.nextLevel], [99, null]);
+assert.deepEqual([row(top, 'CalibratorQuality').hq, row(top, 'CalibratorQuality').ach], [20, 10]);
+assert.equal(row(top, 'CourierCargo').ach, 0);
+
 console.log('icuxMath: all checks passed');

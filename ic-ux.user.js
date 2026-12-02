@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ICUX
 // @namespace    https://github.com/mahardikamaulana
-// @version      0.6.0
+// @version      0.7.0
 // @description  Quality-of-life additions for idlecorp.net
 // @match        https://idlecorp.net/*
 // @grant        none
@@ -168,19 +168,59 @@
       return { perH: Math.round(perH), outputs, inputs, power: util.power, water: util.water, ticks, runsH, unvalued: [...unvalued] };
     };
 
-    return { held, inRegion, ownedCount, hops, nextCosts, freeLand, maxAssign, allowance, fuelTrip, refinerCut, freeTrucks, courierCap, mdCost, freight, freightEnv, freightFor, net, mmss, groupProfit };
+    // HQ perk overview: tiles picked (st.hq) plus achievement Buff rewards, summed per effect. Maths follows ic-autopilot's core/hq.js.
+    const HQ_MAX_BOUGHT = 98;
+    const BUFF_EFFECT = { QueueSlots: 'SiteOffice' }; // achievement buff kinds named differently from the HQ effect they add to
+    const unlockedIds = (raw) => {
+      const ids = raw instanceof Set || Array.isArray(raw) ? [...raw].map((x) => (x && typeof x === 'object' ? x.id ?? x.achievement : x))
+        : raw && typeof raw === 'object' ? Object.keys(raw).filter((k) => raw[k]) : [];
+      return new Set(ids.map(Number).filter(Number.isFinite));
+    };
+    const hqOverview = ({ tiles = [], xp = [], hq, achievements = [], unlocked }) => {
+      const bought = Math.max(0, Math.min(HQ_MAX_BOUGHT, Math.floor(Number(hq?.bought) || 0)));
+      const nodes = (t) => Math.min(t.costs?.length ?? 0, Math.max(0, Math.floor(Number(hq?.nodes?.[t.id] ?? hq?.nodes?.[String(t.id)]) || 0)));
+      const maxed = (id) => { const t = tiles.find((x) => x.id === id); return !t || nodes(t) >= (t.costs?.length ?? 0); };
+      let spent = 0;
+      const rows = new Map();
+      for (const t of tiles) {
+        const n = nodes(t);
+        for (let i = 0; i < n; i++) spent += Number(t.costs[i]) || 0;
+        const row = rows.get(t.effect) ?? { effect: t.effect, branch: t.branch, hq: 0, ach: 0, next: { kind: 'max' } };
+        row.hq += n * (Number(t.amount) || 0);
+        if (row.next.kind === 'max' && n < (t.costs?.length ?? 0)) { // the first unfilled tile of this effect, in catalog order
+          const need = t.requires != null && !maxed(t.requires) ? tiles.find((x) => x.id === t.requires) : null;
+          row.next = need ? { kind: 'locked', needs: need.name } : { kind: 'pick', amount: Number(t.amount) || 0, cost: Number(t.costs[n]) || 0, tile: t.name };
+        }
+        rows.set(t.effect, row);
+      }
+      const have = unlockedIds(unlocked);
+      for (const a of achievements) {
+        const b = a.reward?.kind === 'Buff' ? a.reward.buff : null;
+        const row = b && have.has(a.id) && rows.get(BUFF_EFFECT[b.kind] ?? b.kind);
+        if (row) row.ach += Object.entries(b).reduce((s, [k, v]) => (k !== 'kind' && typeof v === 'number' ? s + v : s), 0); // points / pct / slots / cargo / ticks
+      }
+      const atXp = (i) => Number(xp[Math.min(i, xp.length - 1)]) || 0;
+      return {
+        level: bought + 1, bought, free: Math.max(0, bought - spent), spent,
+        nextLevel: bought >= HQ_MAX_BOUGHT || bought + 1 >= xp.length ? null : Math.max(0, (atXp(bought + 1) - atXp(bought)) * 10000), // $100 per XP unit, in cents
+        respec: Math.floor(atXp(bought) * 10000 * 0.1),
+        rows: [...rows.values()].map((r) => ({ ...r, total: r.hq + r.ach })),
+      };
+    };
+
+    return { held, inRegion, ownedCount, hops, nextCosts, freeLand, maxAssign, allowance, fuelTrip, refinerCut, freeTrucks, courierCap, mdCost, freight, freightEnv, freightFor, net, mmss, groupProfit, unlockedIds, hqOverview };
   })();
 // icuxMath:end
 
   // ---- shared plumbing ----------------------------------------------------------------------------------------------
-  const VERSION = '0.6.0';
+  const VERSION = '0.7.0';
   const REGIONS = ['Heartland', 'Industrial Basin', 'Coastal Cities', 'Frontier'];
   const FUEL_ITEM = 60;
   const EXPIRING_TICKS = 600; // the game's own expires-soon threshold
   const SETTINGS_KEY = 'icux.settings';
 
   const store = (() => { try { return window.localStorage ?? null; } catch { return null; } })();
-  const settings = { ownedOnly: false, hideExpired: false, hiddenColumns: {}, groupProfit: true };
+  const settings = { ownedOnly: false, hideExpired: false, hiddenColumns: {}, groupProfit: true, hqOverview: true };
   try { Object.assign(settings, JSON.parse(store?.getItem(SETTINGS_KEY) ?? '{}')); } catch {}
   if (!settings.hiddenColumns || typeof settings.hiddenColumns !== 'object' || Array.isArray(settings.hiddenColumns)) settings.hiddenColumns = {};
   const saveSettings = () => { try { store?.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {} };
@@ -286,6 +326,16 @@
     '.tech-node[data-icux-dim]{opacity:.3}',
     '.tech-node[data-icux-match]{outline:2px solid var(--accent);outline-offset:2px}',
     '.icux-ship{margin-right:4px}',
+    '.icux-hq{margin:.5rem 0;padding:.4rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}',
+    '.icux-hq>summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:.25rem .75rem;align-items:baseline}',
+    '.icux-hq>summary>b{color:var(--ink);font-weight:600}',
+    '.icux-hqwrap{overflow-x:auto;margin-top:.4rem}',
+    '.icux-hqtab{width:100%;border-collapse:collapse}',
+    '.icux-hqtab th,.icux-hqtab td{padding:.15rem .5rem .15rem 0;text-align:left;white-space:nowrap}',
+    '.icux-hqtab thead th{color:var(--muted);font-weight:500}',
+    '.icux-hqtab .icux-hqbranch th{color:var(--ink);font-weight:600;padding-top:.4rem}',
+    '.icux-hqtab tr.icux-zero td{color:var(--muted)}',
+    '.icux-hq .icux-note{color:var(--muted);margin-top:.35rem}',
     '.icux-colpick{position:relative;display:flex;justify-content:flex-end;margin:0 0 2px}',
     '.icux-colbtn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted);line-height:1;cursor:pointer}',
     '.icux-colbtn:hover:not(:disabled),.icux-colbtn[aria-expanded="true"]:not(:disabled){background:var(--surface-2);color:var(--ink)}',
@@ -908,8 +958,88 @@
     }
   }
 
+  // ---- #16 HQ perk overview: HQ tiles plus achievement buffs, one row per effect, on the Headquarters panel -----------------
+  // Display only. Totals leave out modules, Fuel upgrades and the game's caps (the footnote says so).
+  const num = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const plus = (unit) => (v) => '+' + num(v) + unit, minus = (unit) => (v) => '−' + num(v) + unit;
+  const HQ_EFFECTS = {
+    LandRights: ['Acre cap', (v) => '+' + num(v) + (v === 1 ? ' acre' : ' acres')],
+    RapidConstruction: ['Build time', minus('%')],
+    SiteOffice: ['Build queue slots', plus('')],
+    ProductionSpeed: ['Production speed', plus('')],
+    DraftingRoom: ['Saved designs per recipe', plus('')],
+    BankStorage: ['Battery Bank storage', plus('%')],
+    FasterResearch: ['Research time', minus('%')],
+    ResearchQueue: ['Research queue', plus('')],
+    CalibratorQuality: ['Quality per Calibrator', (v) => '+' + (v / 100).toFixed(2)], // 100 points = 1.00 quality
+    FleetFuel: ['Truck fuel', minus('%')],
+    FleetSpeed: ['Fleet speed', plus('')],
+    DispatchDesk: ['Auto-ship slots', plus('')],
+    AutoShipLoad: ['Auto-ship cargo', plus('%')],
+    CourierCargo: ['Free courier cargo', plus(' CU')],
+    CourierTurnaround: ['Courier turnaround', (v) => '−' + num(v) + (v === 1 ? ' tick' : ' ticks')],
+    RetailAppetite: ['Retail demand', plus('%')],
+    ShelfSpace: ['Goods per store', plus('')],
+  };
+  const hqLabel = (e) => HQ_EFFECTS[e]?.[0] ?? e;
+  const hqVal = (e, v) => (v ? (HQ_EFFECTS[e]?.[1] ?? plus(''))(v) : '—');
+  const pts = (n) => n + (n === 1 ? ' pt' : ' pts');
+  function hqNext(row) {
+    const n = row.next;
+    if (n.kind === 'max') return ['max', ''];
+    if (n.kind === 'locked') return ['locked · needs ' + n.needs, ''];
+    return [hqVal(row.effect, n.amount) + ' for ' + pts(n.cost), n.tile];
+  }
+  function applyHqOverview(c) {
+    const panel = document.querySelector('section.panel > .panel-head.hq-head')?.parentElement;
+    let box = document.querySelector('.icux-hq');
+    if (!panel || !Array.isArray(c.catalog.hq) || !c.catalog.hq.length) { box?.remove(); return; }
+    const head = panel.querySelector(':scope > .panel-head');
+    if (!box || !panel.contains(box)) {
+      box?.remove();
+      box = mk('details', 'icux-hq', null, 'hq');
+      box.open = !!settings.hqOverview;
+      box.addEventListener('toggle', () => { if (settings.hqOverview !== box.open) { settings.hqOverview = box.open; saveSettings(); } });
+    }
+    // IC Autopilot keeps its Auto HQ box right after the header, so go after that box rather than fight it for the spot.
+    const after = head.nextElementSibling?.matches('[data-ahq="box"]') && head.nextElementSibling !== box ? head.nextElementSibling : head;
+    if (box.previousElementSibling !== after) after.after(box);
+
+    const o = icuxMath.hqOverview({ tiles: c.catalog.hq, xp: c.catalog.hq_xp ?? [], hq: c.st.hq, achievements: c.catalog.achievements ?? [], unlocked: c.st.achievements });
+    const sig = JSON.stringify(o);
+    if (box._icuxSig === sig) return;
+    box._icuxSig = sig;
+    box.replaceChildren();
+    const sum = mk('summary', null, null, 'hqsum');
+    sum.append(mk('b', null, 'Perk overview'), mk('span', null, 'Lv ' + o.level + '/99'), mk('span', null, pts(o.free) + ' free'),
+      mk('span', null, o.nextLevel == null ? 'max level' : 'next level ' + money(o.nextLevel)), mk('span', null, 'respec ' + money(o.respec)));
+    const table = mk('table', 'icux-hqtab', null, 'hqtab');
+    const hr = table.createTHead().insertRow();
+    for (const t of ['Effect', 'HQ', 'Achievements', 'Total', 'Next']) hr.append(mk('th', null, t));
+    const body = table.createTBody();
+    let branch = null;
+    for (const r of o.rows) {
+      if (r.branch !== branch) {
+        branch = r.branch;
+        const th = mk('th', null, branch);
+        th.colSpan = 5;
+        const br = body.insertRow();
+        br.className = 'icux-hqbranch';
+        br.append(th);
+      }
+      const tr = body.insertRow();
+      if (!r.total) tr.className = 'icux-zero';
+      const [next, tile] = hqNext(r);
+      for (const t of [hqLabel(r.effect), hqVal(r.effect, r.hq), hqVal(r.effect, r.ach), hqVal(r.effect, r.total), next]) tr.append(mk('td', null, t));
+      if (tile) tr.lastChild.title = 'Next tile: ' + tile;
+    }
+    const wrap = mk('div', 'icux-hqwrap', null, 'hqwrap');
+    wrap.append(table);
+    box.append(sum, wrap, mk('div', 'icux-note', 'HQ tiles and achievement buffs only: modules, Fuel upgrades and game caps are not counted.', 'hqnote'));
+  }
+
   // ---- observer -----------------------------------------------------------------------------------------------------
-  const FEATURES = [applyLand, applyMax, applyBuildingRows, applyPresets, applyPostOrder, applyBoard, applyTables, applyGroupProfit, applyTechSearch, applyShip];
+  const FEATURES = [applyLand, applyMax, applyBuildingRows, applyPresets, applyPostOrder, applyBoard, applyTables, applyGroupProfit, applyTechSearch, applyShip, applyHqOverview];
   function pass() {
     watchChrome();
     ctx = walk();
